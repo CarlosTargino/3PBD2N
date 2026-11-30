@@ -1,0 +1,99 @@
+CREATE TABLE Cliente 
+( 
+ idCpf_Cnpj INT PRIMARY KEY,  
+ Nome VARCHAR,  
+ Telefone VARCHAR,  
+ Email VARCHAR,  
+ Cnh VARCHAR,  
+); 
+
+CREATE TABLE Automóvel 
+( 
+ idAutomóvel INT PRIMARY KEY,  
+ Placa VARCHAR,  
+ Modelo VARCHAR,  
+ Categoria INT,  
+ Status CHAR,  
+ idManutenção INT,  
+); 
+
+CREATE TABLE Cidade  
+( 
+ idCidade  INT PRIMARY KEY,  
+ Nome VARCHAR NOT NULL DEFAULT '30',  
+ UF CHAR DEFAULT '2',  
+); 
+
+CREATE TABLE Loja 
+( 
+ idLoja INT PRIMARY KEY,  
+ idCidade  INT,  
+ Nome VARCHAR,  
+ Tipo CHAR,  
+ Endereço VARCHAR,  
+); 
+
+CREATE TABLE Motorista 
+( 
+ idMotorista INT PRIMARY KEY,  
+ Nome VARCHAR,  
+ CNh VARCHAR,  
+ Status CHAR,  
+ Telefone VARCHAR,  
+); 
+
+CREATE TABLE Reserva 
+( 
+ idReserva INT PRIMARY KEY,  
+ DataReserva DATETIME,  
+ Canal CHAR,  
+ DataInicio DATETIME,  
+ Periodo INT,  
+ statusReserva CHAR,  
+ idCliente INT,  
+ idLoja INT,  
+ idAutomóvel INT,  
+); 
+
+CREATE TABLE Locação 
+( 
+ idLocação INT PRIMARY KEY,  
+ DataSaida DATETIME,  
+ DataPrevista DATE,  
+ PeriodoDias INT,  
+ ValorPago FLOAT,  
+ idPagamento INT,  
+ idLoja INT,  
+ idAutomóvel INT,  
+ idMotorista INT,  
+ idReserva INT,  
+); 
+
+CREATE TABLE Pagamento 
+( 
+ idPagamento INT PRIMARY KEY,  
+ DataPagamento DATETIME,  
+ Valor FLOAT,  
+ Cartão  VARCHAR,  
+ Status CHAR,  
+); 
+
+CREATE TABLE Manutenção 
+( 
+ idManutenção  INT PRIMARY KEY,  
+ DataInicio DATETIME,  
+ DataFim DATETIME,  
+ Descrição VARCHAR,  
+ Custo FLOAT,  
+); 
+
+ALTER TABLE Automóvel ADD FOREIGN KEY(idManutenção) REFERENCES Manutenção (idManutenção)
+ALTER TABLE Loja ADD FOREIGN KEY(idCidade ) REFERENCES Cidade  (idCidade )
+ALTER TABLE Reserva ADD FOREIGN KEY(idCliente) REFERENCES Cliente (idCliente)
+ALTER TABLE Reserva ADD FOREIGN KEY(idLoja) REFERENCES Loja (idLoja)
+ALTER TABLE Reserva ADD FOREIGN KEY(idAutomóvel) REFERENCES Automóvel (idAutomóvel)
+ALTER TABLE Locação ADD FOREIGN KEY(idPagamento) REFERENCES Pagamento (idPagamento)
+ALTER TABLE Locação ADD FOREIGN KEY(idLoja) REFERENCES Loja (idLoja)
+ALTER TABLE Locação ADD FOREIGN KEY(idAutomóvel) REFERENCES Automóvel (idAutomóvel)
+ALTER TABLE Locação ADD FOREIGN KEY(idMotorista) REFERENCES Motorista (idMotorista)
+ALTER TABLE Locação ADD FOREIGN KEY(idReserva) REFERENCES Reserva (idReserva)
