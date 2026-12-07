@@ -1,0 +1,116 @@
+-- ---------- tipo_onibus ----------
+INSERT INTO tipo_onibus (descricao) VALUES ('LEITO'), ('SEMI-LEITO'), ('EXECUTIVO');
+UPDATE tipo_onibus SET descricao = 'SEMI-LEITO' WHERE id_tipo = 2;
+DELETE FROM tipo_onibus WHERE id_tipo = 99;
+SELECT * FROM tipo_onibus ORDER BY descricao;
+
+-- ---------- onibus ----------
+INSERT INTO onibus (placa, id_tipo, capacidade) VALUES ('ABC1D23', 1, 23);
+UPDATE onibus SET situacao = 'INATIVO' WHERE placa = 'ABC1D23';
+DELETE FROM onibus WHERE placa = 'ABC1D23';
+SELECT o.placa, t.descricao, o.capacidade, o.km_total, o.situacao
+FROM onibus o JOIN tipo_onibus t USING (id_tipo);
+
+-- ---------- revisao ----------
+INSERT INTO revisao (placa, km_na_revisao) VALUES ('ABC1D23', 10050);
+UPDATE revisao SET observacao = 'Troca de óleo e freios' WHERE id_revisao = 1;
+DELETE FROM revisao WHERE id_revisao = 1;
+SELECT * FROM revisao WHERE placa = 'ABC1D23' ORDER BY data_revisao DESC;
+
+-- ---------- motorista ----------
+INSERT INTO motorista (nome, cpf, cnh) VALUES ('João Silva', '12345678901', '98765432100');
+UPDATE motorista SET ativo = FALSE WHERE id_motorista = 1;
+DELETE FROM motorista WHERE id_motorista = 1;
+SELECT * FROM motorista WHERE ativo;
+
+-- ---------- local ----------
+INSERT INTO local (nome, cidade, uf, troca_motorista)
+VALUES ('Rodoviária Novo Rio', 'Rio de Janeiro', 'RJ', TRUE);
+UPDATE local SET troca_motorista = TRUE WHERE id_local = 1;
+DELETE FROM local WHERE id_local = 1;
+SELECT * FROM local ORDER BY uf, cidade;
+
+-- ---------- rota ----------
+INSERT INTO rota (nome, distancia_km) VALUES ('Rio - São Paulo - Curitiba', 850);
+UPDATE rota SET distancia_km = 860 WHERE id_rota = 1;
+DELETE FROM rota WHERE id_rota = 1;
+SELECT * FROM rota;
+
+-- ---------- rota_parada ----------
+INSERT INTO rota_parada (id_rota, ordem, id_local, km_acumulado) VALUES (1, 1, 1, 0);
+UPDATE rota_parada SET km_acumulado = 5 WHERE id_rota = 1 AND ordem = 1;
+DELETE FROM rota_parada WHERE id_rota = 1 AND ordem = 1;
+SELECT rp.ordem, l.cidade, rp.km_acumulado
+FROM rota_parada rp JOIN local l USING (id_local)
+WHERE rp.id_rota = 1 ORDER BY rp.ordem;
+
+-- ---------- tabela_preco ----------
+INSERT INTO tabela_preco VALUES (1, 1, 1, 2, 150.00);
+UPDATE tabela_preco SET preco = 160.00
+ WHERE id_rota = 1 AND id_tipo = 1 AND ordem_origem = 1 AND ordem_destino = 2;
+DELETE FROM tabela_preco
+ WHERE id_rota = 1 AND id_tipo = 1 AND ordem_origem = 1 AND ordem_destino = 2;
+SELECT * FROM tabela_preco WHERE id_rota = 1;
+
+-- ---------- promocao ----------
+INSERT INTO promocao (id_rota, id_tipo, preco_promocional, data_inicio, data_fim)
+VALUES (1, 1, 99.90, '2026-12-01', '2026-12-31');
+UPDATE promocao SET data_fim = '2027-01-15' WHERE id_promocao = 1;
+DELETE FROM promocao WHERE id_promocao = 1;
+SELECT * FROM promocao WHERE CURRENT_DATE BETWEEN data_inicio AND data_fim;
+
+-- ---------- regra_antecedencia (parametrizável) ----------
+INSERT INTO regra_antecedencia (dias_min, dias_max, percentual_desconto) VALUES
+  (7, 14, 5), (15, 29, 10), (30, NULL, 20);
+UPDATE regra_antecedencia SET percentual_desconto = 12 WHERE id_regra = 2;
+DELETE FROM regra_antecedencia WHERE id_regra = 3;
+SELECT * FROM regra_antecedencia ORDER BY dias_min;
+
+-- ---------- viagem ----------
+INSERT INTO viagem (id_rota, placa, data_hora_saida) VALUES (1, 'ABC1D23', '2026-12-20 08:00');
+UPDATE viagem SET status = 'CANCELADA' WHERE id_viagem = 1;
+DELETE FROM viagem WHERE id_viagem = 1;
+SELECT v.id_viagem, r.nome, v.placa, v.data_hora_saida, v.status
+FROM viagem v JOIN rota r USING (id_rota) ORDER BY v.data_hora_saida;
+
+-- ---------- escala_motorista ----------
+INSERT INTO escala_motorista
+ (id_viagem, id_motorista, ordem_inicio, ordem_fim, hora_inicio, hora_fim, km_percorrido)
+VALUES (1, 1, 1, 2, '2026-12-20 08:00', '2026-12-20 13:30', 380);
+UPDATE escala_motorista SET id_motorista = 2 WHERE id_escala = 1;
+DELETE FROM escala_motorista WHERE id_escala = 1;
+SELECT e.*, m.nome FROM escala_motorista e JOIN motorista m USING (id_motorista)
+WHERE e.id_viagem = 1 ORDER BY e.hora_inicio;
+
+-- ---------- passageiro ----------
+INSERT INTO passageiro (nome, cpf, email) VALUES ('Maria Souza', '11122233344', 'maria@email.com');
+UPDATE passageiro SET telefone = '21999990000' WHERE id_passageiro = 1;
+DELETE FROM passageiro WHERE id_passageiro = 1;
+SELECT * FROM passageiro WHERE cpf = '11122233344';
+
+-- ---------- guiche ----------
+INSERT INTO guiche (id_local, nome) VALUES (1, 'Guichê 01');
+UPDATE guiche SET nome = 'Guichê Principal' WHERE id_guiche = 1;
+DELETE FROM guiche WHERE id_guiche = 1;
+SELECT g.id_guiche, g.nome, l.cidade FROM guiche g JOIN local l USING (id_local);
+
+-- ---------- funcionario ----------
+INSERT INTO funcionario (id_guiche, nome, cpf) VALUES (1, 'Carlos Lima', '55566677788');
+UPDATE funcionario SET id_guiche = 2 WHERE id_funcionario = 1;
+DELETE FROM funcionario WHERE id_funcionario = 1;
+SELECT * FROM funcionario WHERE id_guiche = 1;
+
+-- ---------- passagem ----------
+INSERT INTO passagem (id_viagem, id_passageiro, poltrona, ordem_origem, ordem_destino,
+                      preco_final, canal)
+VALUES (1, 1, 5, 1, 3, 150.00, 'INTERNET');
+UPDATE passagem SET status = 'CANCELADA' WHERE id_passagem = 1;
+DELETE FROM passagem WHERE id_passagem = 1;
+SELECT p.*, pa.nome FROM passagem p JOIN passageiro pa USING (id_passageiro)
+WHERE p.id_viagem = 1;
+
+-- ---------- pagamento ----------
+INSERT INTO pagamento (id_passagem, forma, valor, cartao_final) VALUES (1, 'CARTAO', 150.00, '4321');
+UPDATE pagamento SET status = 'RECUSADO' WHERE id_pagamento = 1;
+DELETE FROM pagamento WHERE id_pagamento = 1;
+SELECT * FROM pagamento WHERE id_passagem = 1;
