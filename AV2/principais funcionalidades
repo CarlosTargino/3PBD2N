@@ -1,0 +1,186 @@
+
+
+-- 3.1 Cálculo do preço: melhor condição entre promoção (rota inteira) e antecedência
+CREATE OR REPLACE FUNCTION calcular_preco(
+    p_viagem INT, p_origem INT, p_destino INT, p_data_compra DATE DEFAULT CURRENT_DATE,
+    OUT preco NUMERIC, OUT id_promocao INT, OUT id_regra INT)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_rota INT; v_tipo INT; v_saida DATE; v_base NUMERIC;
+    v_max_ordem INT; v_promo RECORD; v_regra RECORD;
+BEGIN
+    SELECT v.id_rota, o.id_tipo, v.data_hora_saida::date
+      INTO v_rota, v_tipo, v_saida
+      FROM viagem v JOIN onibus o USING (placa) WHERE v.id_viagem = p_viagem;
+
+    SELECT t.preco INTO v_base FROM tabela_preco t
+     WHERE t.id_rota = v_rota AND t.id_tipo = v_tipo
+       AND t.ordem_origem = p_origem AND t.ordem_destino = p_destino;
+    IF v_base IS NULL THEN
+        RAISE EXCEPTION 'Trecho % -> % sem preço cadastrado', p_origem, p_destino;
+    END IF;
+    preco := v_base;
+
+    -- Promoção vale só para o percurso completo da rota
+    SELECT MAX(ordem) INTO v_max_ordem FROM rota_parada WHERE rota_parada.id_rota = v_rota;
+    IF p_origem = 1 AND p_destino = v_max_ordem THEN
+        SELECT pr.id_promocao, pr.preco_promocional INTO v_promo
+          FROM promocao pr
+         WHERE pr.id_rota = v_rota AND pr.id_tipo = v_tipo
+           AND p_data_compra BETWEEN pr.data_inicio AND pr.data_fim
+         ORDER BY pr.preco_promocional LIMIT 1;
+        IF FOUND AND v_promo.preco_promocional < preco THEN
+            preco := v_promo.preco_promocional;
+            id_promocao := v_promo.id_promocao;
+        END IF;
+    END IF;
+
+    -- Desconto por antecedência (parametrizável na tabela regra_antecedencia)
+    SELECT r.id_regra, r.percentual_desconto INTO v_regra
+      FROM regra_antecedencia r
+     WHERE (v_saida - p_data_compra) >= r.dias_min
+       AND (r.dias_max IS NULL OR (v_saida - p_data_compra) <= r.dias_max)
+     ORDER BY r.percentual_desconto DESC LIMIT 1;
+    IF FOUND AND v_base * (1 - v_regra.percentual_desconto / 100) < preco THEN
+        preco := ROUND(v_base * (1 - v_regra.percentual_desconto / 100), 2);
+        id_regra := v_regra.id_regra;
+        id_promocao := NULL;
+    END IF;
+END $$;
+
+-- 3.2 Venda de passagem (já com pagamento)
+CREATE OR REPLACE FUNCTION vender_passagem(
+    p_viagem INT, p_passageiro INT, p_poltrona INT, p_origem INT, p_destino INT,
+    p_canal VARCHAR, p_funcionario INT, p_forma VARCHAR,
+    p_cartao_final CHAR(4) DEFAULT NULL, p_guiche INT DEFAULT NULL)
+RETURNS INT LANGUAGE plpgsql AS $$
+DECLARE
+    v_preco NUMERIC; v_promo INT; v_regra INT; v_id INT; v_cap INT;
+BEGIN
+    SELECT o.capacidade INTO v_cap FROM viagem v JOIN onibus o USING (placa)
+     WHERE v.id_viagem = p_viagem AND v.status = 'AGENDADA';
+    IF v_cap IS NULL THEN RAISE EXCEPTION 'Viagem inexistente ou indisponível'; END IF;
+    IF p_poltrona > v_cap THEN RAISE EXCEPTION 'Poltrona inexistente neste ônibus'; END IF;
+
+    SELECT preco, id_promocao, id_regra INTO v_preco, v_promo, v_regra
+      FROM calcular_preco(p_viagem, p_origem, p_destino);
+
+    -- o EXCLUDE da tabela impede venda duplicada da poltrona em trechos sobrepostos
+    INSERT INTO passagem (id_viagem, id_passageiro, poltrona, ordem_origem, ordem_destino,
+                          preco_final, canal, id_funcionario, id_promocao, id_regra, status)
+    VALUES (p_viagem, p_passageiro, p_poltrona, p_origem, p_destino,
+            v_preco, p_canal, p_funcionario, v_promo, v_regra, 'PAGA')
+    RETURNING id_passagem INTO v_id;
+
+    INSERT INTO pagamento (id_passagem, forma, valor, cartao_final, id_guiche)
+    VALUES (v_id, p_forma, v_preco, p_cartao_final, p_guiche);
+
+    RETURN v_id;
+END $$;
+
+-- Exemplo: venda pela internet com cartão
+-- SELECT vender_passagem(1, 1, 5, 1, 3, 'INTERNET', NULL, 'CARTAO', '4321');
+-- Exemplo: venda no guichê em dinheiro
+-- SELECT vender_passagem(1, 1, 6, 1, 3, 'GUICHE', 1, 'DINHEIRO', NULL, 1);
+
+-- 3.3 Poltronas livres para um trecho
+SELECT s.n AS poltrona_livre
+FROM viagem v
+JOIN onibus o USING (placa)
+CROSS JOIN LATERAL generate_series(1, o.capacidade) AS s(n)
+WHERE v.id_viagem = 1
+  AND NOT EXISTS (
+      SELECT 1 FROM passagem p
+       WHERE p.id_viagem = v.id_viagem AND p.poltrona = s.n AND p.status <> 'CANCELADA'
+         AND int4range(p.ordem_origem, p.ordem_destino) && int4range(1, 3))   -- trecho desejado
+ORDER BY s.n;
+
+-- 3.4 Ocupação por viagem/rota (alocação ideal = mínimo de espaços vazios)
+SELECT v.id_viagem, r.nome AS rota, v.data_hora_saida, o.capacidade,
+       COUNT(p.id_passagem) AS vendidas,
+       o.capacidade - COUNT(p.id_passagem) AS vazias,
+       ROUND(100.0 * COUNT(p.id_passagem) / o.capacidade, 1) AS pct_ocupacao
+FROM viagem v
+JOIN rota r USING (id_rota)
+JOIN onibus o USING (placa)
+LEFT JOIN passagem p ON p.id_viagem = v.id_viagem AND p.status <> 'CANCELADA'
+GROUP BY v.id_viagem, r.nome, v.data_hora_saida, o.capacidade
+ORDER BY pct_ocupacao;
+
+-- 3.5 Demanda por rota/tipo de ônibus (apoia a decisão de quantos ônibus alocar)
+SELECT r.nome AS rota, t.descricao AS tipo_onibus, COUNT(*) AS passagens, SUM(p.preco_final) AS receita
+FROM passagem p
+JOIN viagem v USING (id_viagem)
+JOIN rota r USING (id_rota)
+JOIN onibus o USING (placa)
+JOIN tipo_onibus t USING (id_tipo)
+WHERE p.status <> 'CANCELADA'
+GROUP BY r.nome, t.descricao
+ORDER BY passagens DESC;
+
+-- 3.6 Motoristas disponíveis para uma escala
+--     (não podem ter dirigido nas últimas 12h nem ter escala conflitante)
+SELECT m.id_motorista, m.nome
+FROM motorista m
+WHERE m.ativo
+  AND NOT EXISTS (
+      SELECT 1 FROM escala_motorista e
+       WHERE e.id_motorista = m.id_motorista
+         AND e.hora_fim > TIMESTAMP '2026-12-20 08:00' - INTERVAL '12 hours'
+         AND e.hora_inicio < TIMESTAMP '2026-12-20 14:00');   -- fim previsto da nova escala
+
+-- 3.7 Verificação de que toda viagem tem motorista em todos os trechos (sem lacunas)
+SELECT v.id_viagem, rp.ordem AS parada_sem_cobertura
+FROM viagem v
+JOIN rota_parada rp ON rp.id_rota = v.id_rota AND rp.ordem < (SELECT MAX(ordem) FROM rota_parada WHERE id_rota = v.id_rota)
+WHERE NOT EXISTS (
+    SELECT 1 FROM escala_motorista e
+     WHERE e.id_viagem = v.id_viagem AND rp.ordem >= e.ordem_inicio AND rp.ordem < e.ordem_fim);
+
+-- 3.8 Ônibus que devem ir para revisão (>= 10.000 km desde a última)
+SELECT placa, km_total, km_ultima_revisao, km_total - km_ultima_revisao AS km_desde_revisao
+FROM onibus
+WHERE situacao = 'ATIVO' AND km_total - km_ultima_revisao >= 10000;
+
+-- 3.9 Ao concluir uma viagem, soma a quilometragem e envia para revisão se necessário
+CREATE OR REPLACE FUNCTION fn_conclui_viagem() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status = 'CONCLUIDA' AND OLD.status <> 'CONCLUIDA' THEN
+        UPDATE onibus
+           SET km_total = km_total + (SELECT distancia_km FROM rota WHERE id_rota = NEW.id_rota)
+         WHERE placa = NEW.placa;
+        UPDATE onibus SET situacao = 'EM_REVISAO'
+         WHERE placa = NEW.placa AND km_total - km_ultima_revisao >= 10000;
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_conclui_viagem
+AFTER UPDATE OF status ON viagem
+FOR EACH ROW EXECUTE FUNCTION fn_conclui_viagem();
+
+-- 3.10 Ao registrar uma revisão, zera o contador e libera o ônibus
+CREATE OR REPLACE FUNCTION fn_registra_revisao() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE onibus SET km_ultima_revisao = km_total, situacao = 'ATIVO' WHERE placa = NEW.placa;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_registra_revisao
+AFTER INSERT ON revisao
+FOR EACH ROW EXECUTE FUNCTION fn_registra_revisao();
+
+-- 3.11 Bloqueia viagem com ônibus que precisa de revisão
+CREATE OR REPLACE FUNCTION fn_valida_onibus_viagem() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM onibus
+                WHERE placa = NEW.placa
+                  AND (situacao <> 'ATIVO' OR km_total - km_ultima_revisao >= 10000)) THEN
+        RAISE EXCEPTION 'Ônibus % precisa de revisão ou está indisponível', NEW.placa;
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_valida_onibus_viagem
+BEFORE INSERT ON viagem
+FOR EACH ROW EXECUTE FUNCTION fn_valida_onibus_viagem();
