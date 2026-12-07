@@ -151,17 +151,24 @@ JOIN tipo_onibus t USING (id_tipo)
 WHERE v.status = 'AGENDADA' AND v.data_hora_saida > NOW()
 ORDER BY v.data_hora_saida;
 
--- C2. Poltronas livres de uma viagem para um trecho (ex.: viagem 1, paradas 1 -> 3)
-SELECT s.n AS poltrona_livre
+-- C2. Poltronas livres de uma viagem para um trecho
+-- Exemplo: viagem 1, da parada 1 até a parada 3
+
+SELECT todas_poltronas.numero_poltrona AS poltrona_livre
 FROM viagem v
-JOIN onibus o USING (placa)
-CROSS JOIN LATERAL generate_series(1, o.capacidade) AS s(n)
+JOIN onibus o ON o.placa = v.placa
+CROSS JOIN generate_series(1, o.capacidade) AS todas_poltronas(numero_poltrona)
 WHERE v.id_viagem = 1
   AND NOT EXISTS (
-      SELECT 1 FROM passagem p
-       WHERE p.id_viagem = v.id_viagem AND p.poltrona = s.n AND p.status <> 'CANCELADA'
-         AND int4range(p.ordem_origem, p.ordem_destino) && int4range(1, 3))
-ORDER BY s.n;
+      SELECT 1
+      FROM passagem p
+      WHERE p.id_viagem = v.id_viagem
+        AND p.poltrona = todas_poltronas.numero_poltrona
+        AND p.status <> 'CANCELADA'
+        AND p.ordem_origem  < 3    -- parada de destino desejada
+        AND p.ordem_destino > 1    -- parada de origem desejada
+  )
+ORDER BY todas_poltronas.numero_poltrona;
 
 -- C3. Simulação do preço antes de comprar
 SELECT * FROM calcular_preco(1, 1, 3);
