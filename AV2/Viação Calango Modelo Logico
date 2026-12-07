@@ -1,0 +1,181 @@
+-- CREATE DATABASE viacao_calango;
+-- \c viacao_calango
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;  -- necessário para o EXCLUDE de poltronas
+
+CREATE TABLE tipo_onibus (
+    id_tipo     SERIAL PRIMARY KEY,
+    descricao   VARCHAR(20) NOT NULL UNIQUE      -- LEITO, SEMI-LEITO, EXECUTIVO
+);
+
+CREATE TABLE onibus (
+    placa             CHAR(7) PRIMARY KEY,
+    id_tipo           INT NOT NULL REFERENCES tipo_onibus(id_tipo),
+    capacidade        INT NOT NULL CHECK (capacidade IN (23, 28, 32)),
+    km_total          NUMERIC(10,1) NOT NULL DEFAULT 0 CHECK (km_total >= 0),
+    km_ultima_revisao NUMERIC(10,1) NOT NULL DEFAULT 0,
+    situacao          VARCHAR(15) NOT NULL DEFAULT 'ATIVO'
+                      CHECK (situacao IN ('ATIVO','EM_REVISAO','INATIVO')),
+    CHECK (km_ultima_revisao <= km_total)
+);
+
+CREATE TABLE revisao (
+    id_revisao     SERIAL PRIMARY KEY,
+    placa          CHAR(7) NOT NULL REFERENCES onibus(placa),
+    data_revisao   DATE NOT NULL DEFAULT CURRENT_DATE,
+    km_na_revisao  NUMERIC(10,1) NOT NULL,
+    observacao     VARCHAR(200)
+);
+
+CREATE TABLE motorista (
+    id_motorista  SERIAL PRIMARY KEY,
+    nome          VARCHAR(100) NOT NULL,
+    cpf           CHAR(11) NOT NULL UNIQUE,
+    cnh           VARCHAR(11) NOT NULL UNIQUE,
+    ativo         BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE local (
+    id_local         SERIAL PRIMARY KEY,
+    nome             VARCHAR(100) NOT NULL,
+    cidade           VARCHAR(80) NOT NULL,
+    uf               CHAR(2) NOT NULL,
+    troca_motorista  BOOLEAN NOT NULL DEFAULT FALSE   -- parada de troca previamente conhecida
+);
+
+CREATE TABLE rota (
+    id_rota        SERIAL PRIMARY KEY,
+    nome           VARCHAR(100) NOT NULL,
+    distancia_km   NUMERIC(8,1) NOT NULL CHECK (distancia_km > 0)
+);
+
+CREATE TABLE rota_parada (
+    id_rota        INT NOT NULL REFERENCES rota(id_rota),
+    ordem          INT NOT NULL CHECK (ordem >= 1),
+    id_local       INT NOT NULL REFERENCES local(id_local),
+    km_acumulado   NUMERIC(8,1) NOT NULL CHECK (km_acumulado >= 0),
+    PRIMARY KEY (id_rota, ordem),
+    UNIQUE (id_rota, id_local)
+);
+
+CREATE TABLE tabela_preco (
+    id_rota         INT NOT NULL,
+    id_tipo         INT NOT NULL REFERENCES tipo_onibus(id_tipo),
+    ordem_origem    INT NOT NULL,
+    ordem_destino   INT NOT NULL,
+    preco           NUMERIC(10,2) NOT NULL CHECK (preco > 0),
+    PRIMARY KEY (id_rota, id_tipo, ordem_origem, ordem_destino),
+    FOREIGN KEY (id_rota, ordem_origem)  REFERENCES rota_parada(id_rota, ordem),
+    FOREIGN KEY (id_rota, ordem_destino) REFERENCES rota_parada(id_rota, ordem),
+    CHECK (ordem_destino > ordem_origem)
+);
+
+-- Promoção: preço promocional para o percurso TODO da rota
+CREATE TABLE promocao (
+    id_promocao        SERIAL PRIMARY KEY,
+    id_rota            INT NOT NULL REFERENCES rota(id_rota),
+    id_tipo            INT NOT NULL REFERENCES tipo_onibus(id_tipo),
+    preco_promocional  NUMERIC(10,2) NOT NULL CHECK (preco_promocional > 0),
+    data_inicio        DATE NOT NULL,
+    data_fim           DATE NOT NULL,
+    CHECK (data_fim >= data_inicio)
+);
+
+-- Regras de antecedência (parametrizável): desconto por faixa de dias
+CREATE TABLE regra_antecedencia (
+    id_regra             SERIAL PRIMARY KEY,
+    dias_min             INT NOT NULL CHECK (dias_min >= 0),
+    dias_max             INT,                      -- NULL = sem limite superior
+    percentual_desconto  NUMERIC(5,2) NOT NULL CHECK (percentual_desconto BETWEEN 0 AND 100),
+    CHECK (dias_max IS NULL OR dias_max >= dias_min)
+);
+
+CREATE TABLE viagem (
+    id_viagem        SERIAL PRIMARY KEY,
+    id_rota          INT NOT NULL REFERENCES rota(id_rota),
+    placa            CHAR(7) NOT NULL REFERENCES onibus(placa),
+    data_hora_saida  TIMESTAMP NOT NULL,
+    status           VARCHAR(15) NOT NULL DEFAULT 'AGENDADA'
+                     CHECK (status IN ('AGENDADA','EM_ANDAMENTO','CONCLUIDA','CANCELADA'))
+);
+
+-- Escala: um motorista conduz um trecho da viagem (máx. 6h e 400 km)
+CREATE TABLE escala_motorista (
+    id_escala       SERIAL PRIMARY KEY,
+    id_viagem       INT NOT NULL REFERENCES viagem(id_viagem),
+    id_motorista    INT NOT NULL REFERENCES motorista(id_motorista),
+    ordem_inicio    INT NOT NULL,
+    ordem_fim       INT NOT NULL,
+    hora_inicio     TIMESTAMP NOT NULL,
+    hora_fim        TIMESTAMP NOT NULL,
+    km_percorrido   NUMERIC(8,1) NOT NULL,
+    CHECK (ordem_fim > ordem_inicio),
+    CHECK (hora_fim > hora_inicio),
+    CONSTRAINT ck_max_6h   CHECK (hora_fim - hora_inicio <= INTERVAL '6 hours'),
+    CONSTRAINT ck_max_400km CHECK (km_percorrido <= 400)
+);
+
+CREATE TABLE passageiro (
+    id_passageiro  SERIAL PRIMARY KEY,
+    nome           VARCHAR(100) NOT NULL,
+    cpf            CHAR(11) NOT NULL UNIQUE,
+    email          VARCHAR(100),
+    telefone       VARCHAR(15)
+);
+
+CREATE TABLE guiche (
+    id_guiche  SERIAL PRIMARY KEY,
+    id_local   INT NOT NULL REFERENCES local(id_local),
+    nome       VARCHAR(60) NOT NULL
+);
+
+CREATE TABLE funcionario (
+    id_funcionario  SERIAL PRIMARY KEY,
+    id_guiche       INT NOT NULL REFERENCES guiche(id_guiche),
+    nome            VARCHAR(100) NOT NULL,
+    cpf             CHAR(11) NOT NULL UNIQUE
+);
+
+CREATE TABLE passagem (
+    id_passagem      SERIAL PRIMARY KEY,
+    id_viagem        INT NOT NULL REFERENCES viagem(id_viagem),
+    id_passageiro    INT NOT NULL REFERENCES passageiro(id_passageiro),
+    poltrona         INT NOT NULL CHECK (poltrona >= 1),
+    ordem_origem     INT NOT NULL,
+    ordem_destino    INT NOT NULL,
+    preco_final      NUMERIC(10,2) NOT NULL CHECK (preco_final >= 0),
+    data_compra      TIMESTAMP NOT NULL DEFAULT NOW(),
+    canal            VARCHAR(10) NOT NULL CHECK (canal IN ('INTERNET','GUICHE')),
+    id_funcionario   INT REFERENCES funcionario(id_funcionario),  -- preenchido se canal = GUICHE
+    id_promocao      INT REFERENCES promocao(id_promocao),
+    id_regra         INT REFERENCES regra_antecedencia(id_regra),
+    status           VARCHAR(12) NOT NULL DEFAULT 'RESERVADA'
+                     CHECK (status IN ('RESERVADA','PAGA','CANCELADA')),
+    CHECK (ordem_destino > ordem_origem),
+    CHECK ((canal = 'GUICHE' AND id_funcionario IS NOT NULL) OR
+           (canal = 'INTERNET' AND id_funcionario IS NULL)),
+    -- mesma poltrona não pode ser vendida em trechos que se sobrepõem
+    CONSTRAINT ex_poltrona_trecho EXCLUDE USING gist (
+        id_viagem WITH =,
+        poltrona  WITH =,
+        int4range(ordem_origem, ordem_destino) WITH &&
+    ) WHERE (status <> 'CANCELADA')
+);
+
+CREATE TABLE pagamento (
+    id_pagamento    SERIAL PRIMARY KEY,
+    id_passagem     INT NOT NULL REFERENCES passagem(id_passagem),
+    forma           VARCHAR(10) NOT NULL CHECK (forma IN ('CARTAO','DINHEIRO')),
+    valor           NUMERIC(10,2) NOT NULL CHECK (valor > 0),
+    cartao_final    CHAR(4),                      -- apenas últimos 4 dígitos
+    id_guiche       INT REFERENCES guiche(id_guiche),  -- obrigatório p/ dinheiro
+    status          VARCHAR(10) NOT NULL DEFAULT 'APROVADO'
+                    CHECK (status IN ('PENDENTE','APROVADO','RECUSADO')),
+    data_pagamento  TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK (forma <> 'DINHEIRO' OR id_guiche IS NOT NULL),
+    CHECK (forma <> 'CARTAO' OR cartao_final IS NOT NULL)
+);
+
+CREATE INDEX ix_passagem_viagem ON passagem(id_viagem);
+CREATE INDEX ix_escala_motorista ON escala_motorista(id_motorista, hora_fim);
+CREATE INDEX ix_viagem_saida ON viagem(data_hora_saida);
